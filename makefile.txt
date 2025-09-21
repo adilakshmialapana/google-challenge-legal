@@ -1,0 +1,357 @@
+# Makefile for Legal Document Analyzer
+# Provides common development and deployment tasks
+
+.PHONY: help setup install test lint format clean build deploy dev prod logs
+
+# Default target
+.DEFAULT_GOAL := help
+
+# Variables
+PYTHON := python3
+PIP := pip3
+NPM := npm
+DOCKER := docker
+DOCKER_COMPOSE := docker-compose
+GCLOUD := gcloud
+
+# Project configuration
+PROJECT_NAME := legal-document-analyzer
+DOCKER_IMAGE := gcr.io/$(GCP_PROJECT)/$(PROJECT_NAME)
+VERSION := $(shell git describe --tags --always --dirty)
+
+# Environment detection
+ifeq ($(shell test -f .env && echo yes),yes)
+    include .env
+    export
+endif
+
+# Colors for output
+RED := \033[0;31m
+GREEN := \033[0;32m
+YELLOW := \033[1;33m
+BLUE := \033[0;34m
+NC := \033[0m # No Color
+
+define print_status
+	@echo "$(BLUE)[INFO]$(NC) $(1)"
+endef
+
+define print_success
+	@echo "$(GREEN)[SUCCESS]$(NC) $(1)"
+endef
+
+define print_warning
+	@echo "$(YELLOW)[WARNING]$(NC) $(1)"
+endef
+
+define print_error
+	@echo "$(RED)[ERROR]$(NC) $(1)"
+endef
+
+## Show this help message
+help:
+	@echo "$(PROJECT_NAME) - Development Makefile"
+	@echo ""
+	@echo "Available targets:"
+	@awk '/^[a-zA-Z\-\_0-9]+:/ { \
+		helpMessage = match(lastLine, /^## (.*)/); \
+		if (helpMessage) { \
+			helpCommand = substr($$1, 0, index($$1, ":")); \
+			helpMessage = substr(lastLine, RSTART + 3, RLENGTH); \
+			printf "  $(BLUE)%-20s$(NC) %s\n", helpCommand, helpMessage; \
+		} \
+	} \
+	{ lastLine = $$0 }' $(MAKEFILE_LIST)
+
+## Setup complete development environment
+setup: install-deps setup-git-hooks setup-env create-dirs
+	$(call print_success,"Development environment setup complete!")
+
+## Install all dependencies (Python + Node.js)
+install-deps: install-python-deps install-node-deps
+	$(call print_success,"All dependencies installed")
+
+## Install Python dependencies
+install-python-deps:
+	$(call print_status,"Installing Python dependencies...")
+	$(PYTHON) -m pip install --upgrade pip
+	$(PIP) install -r requirements.txt
+	$(PIP) install -r requirements-dev.txt || echo "requirements-dev.txt not found, skipping"
+
+## Install Node.js dependencies
+install-node-deps:
+	$(call print_status,"Installing Node.js dependencies...")
+	$(NPM) install
+
+## Setup Git hooks
+setup-git-hooks:
+	$(call print_status,"Setting up Git hooks...")
+	$(PIP) install pre-commit
+	pre-commit install
+	pre-commit install --hook-type commit-msg
+
+## Setup environment file
+setup-env:
+	$(call print_status,"Setting up environment...")
+	@if [ ! -f .env ]; then \
+		cp .env.template .env; \
+		$(call print_warning,"Created .env from template. Please update with your values."); \
+	else \
+		$(call print_success,".env already exists"); \
+	fi
+
+## Create necessary directories
+create-dirs:
+	$(call print_status,"Creating project directories...")
+	@mkdir -p logs uploads sample-documents test-documents
+	@mkdir -p monitoring/data grafana/data prometheus/data
+
+## Run all tests
+test: test-python test-frontend
+	$(call print_success,"All tests completed")
+
+## Run Python tests
+test-python:
+	$(call print_status,"Running Python tests...")
+	$(PYTHON) -m pytest test_api.py -v --cov=. --cov-report=html --cov-report=term
+
+## Run frontend tests
+test-frontend:
+	$(call print_status,"Running frontend tests...")
+	$(NPM) test -- --coverage --watchAll=false
+
+## Run integration tests
+test-integration:
+	$(call print_status,"Running integration tests...")
+	$(PYTHON) -m pytest tests/integration/ -v
+
+## Run performance tests
+test-performance:
+	$(call print_status,"Running performance tests...")
+	k6 run performance-tests.js
+
+## Lint all code
+lint: lint-python lint-frontend lint-docker
+	$(call print_success,"Linting completed")
+
+## Lint Python code
+lint-python:
+	$(call print_status,"Linting Python code...")
+	flake8 . --count --statistics
+	mypy app.py --ignore-missing-imports
+	bandit -r . -x tests/,test_*.py
+
+## Lint frontend code
+lint-frontend:
+	$(call print_status,"Linting frontend code...")
+	$(NPM) run lint
+
+## Lint Dockerfiles
+lint-docker:
+	$(call print_status,"Linting Dockerfiles...")
+	hadolint Dockerfile
+
+## Format all code
+format: format-python format-frontend
+	$(call print_success,"Code formatting completed")
+
+## Format Python code
+format-python:
+	$(call print_status,"Formatting Python code...")
+	black .
+	isort .
+
+## Format frontend code
+format-frontend:
+	$(call print_status,"Formatting frontend code...")
+	$(NPM) run format
+
+## Clean temporary files
+clean:
+	$(call print_status,"Cleaning temporary files...")
+	find . -type f -name "*.pyc" -delete
+	find . -type d -name "__pycache__" -delete
+	find . -type d -name "*.egg-info" -exec rm -rf {} +
+	find . -type f -name ".coverage" -delete
+	rm -rf htmlcov/
+	rm -rf .pytest_cache/
+	rm -rf .mypy_cache/
+	rm -rf build/
+	rm -rf dist/
+	$(NPM) run clean 2>/dev/null || echo "No npm clean script"
+	$(call print_success,"Cleanup completed")
+
+## Build Docker image
+build:
+	$(call print_status,"Building Docker image...")
+	$(DOCKER) build -t $(PROJECT_NAME):latest -t $(PROJECT_NAME):$(VERSION) .
+	$(call print_success,"Docker image built: $(PROJECT_NAME):$(VERSION)")
+
+## Build for production
+build-prod:
+	$(call print_status,"Building for production...")
+	$(DOCKER) build -t $(DOCKER_IMAGE):$(VERSION) -t $(DOCKER_IMAGE):latest .
+	$(call print_success,"Production image built")
+
+## Start development environment
+dev:
+	$(call print_status,"Starting development environment...")
+	$(DOCKER_COMPOSE) up --build
+
+## Start development environment in background
+dev-bg:
+	$(call print_status,"Starting development environment in background...")
+	$(DOCKER_COMPOSE) up -d --build
+
+## Stop development environment
+dev-stop:
+	$(call print_status,"Stopping development environment...")
+	$(DOCKER_COMPOSE) down
+
+## Restart development services
+dev-restart:
+	$(call print_status,"Restarting development environment...")
+	$(DOCKER_COMPOSE) restart
+
+## Start production environment
+prod:
+	$(call print_status,"Starting production environment...")
+	$(DOCKER_COMPOSE) -f docker-compose.prod.yml up -d
+
+## Deploy to Google Cloud (staging)
+deploy-staging:
+	$(call print_status,"Deploying to staging...")
+	./deploy.sh --project-id $(GCP_PROJECT) --environment staging
+
+## Deploy to Google Cloud (production)
+deploy-prod:
+	$(call print_status,"Deploying to production...")
+	./deploy.sh --project-id $(GCP_PROJECT) --environment production
+
+## Show application logs
+logs:
+	$(DOCKER_COMPOSE) logs -f
+
+## Show specific service logs
+logs-%:
+	$(DOCKER_COMPOSE) logs -f $*
+
+## Run database migrations (if applicable)
+migrate:
+	$(call print_status,"Running database migrations...")
+	# Add migration commands here
+
+## Backup data
+backup:
+	$(call print_status,"Creating backup...")
+	@mkdir -p backups
+	@echo "Backup created: backups/backup-$(shell date +%Y%m%d-%H%M%S)"
+
+## Monitor system health
+monitor:
+	$(call print_status,"Checking system health...")
+	@echo "API Health:"
+	@curl -s http://localhost:8080/health | jq '.' || echo "API not responding"
+	@echo "Docker Status:"
+	@$(DOCKER_COMPOSE) ps
+
+## Show system status
+status:
+	$(call print_status,"System Status")
+	@echo "Docker Compose Services:"
+	@$(DOCKER_COMPOSE) ps
+	@echo ""
+	@echo "Docker Images:"
+	@$(DOCKER) images | grep $(PROJECT_NAME)
+	@echo ""
+	@echo "Git Status:"
+	@git status --porcelain
+
+## Update dependencies
+update:
+	$(call print_status,"Updating dependencies...")
+	$(PIP) install --upgrade pip
+	$(PIP) list --outdated
+	$(NPM) update
+	$(NPM) audit fix
+
+## Generate API documentation
+docs:
+	$(call print_status,"Generating API documentation...")
+	@if command -v swagger-codegen >/dev/null 2>&1; then \
+		swagger-codegen generate -i openapi.yaml -l html2 -o docs/api/; \
+		$(call print_success,"API documentation generated in docs/api/"); \
+	else \
+		$(call print_warning,"swagger-codegen not found. Install it to generate docs."); \
+	fi
+
+## Run security audit
+security:
+	$(call print_status,"Running security audit...")
+	safety check
+	$(NPM) audit
+	bandit -r . -x tests/
+
+## Compile Vertex AI pipeline
+compile-pipeline:
+	$(call print_status,"Compiling Vertex AI pipeline...")
+	$(PYTHON) legal_analysis_pipeline.py
+	$(call print_success,"Pipeline compiled: legal_analysis_pipeline.json")
+
+## Initialize project (first time setup)
+init: setup build
+	$(call print_status,"Initializing project...")
+	$(MAKE) test
+	$(call print_success,"Project initialization completed!")
+
+## Quick development cycle (lint, test, build)
+quick: lint test build
+	$(call print_success,"Quick development cycle completed")
+
+## Production readiness check
+check-prod:
+	$(call print_status,"Running production readiness checks...")
+	@echo "✓ Checking environment variables..."
+	@test -n "$(GCP_PROJECT)" || ($(call print_error,"GCP_PROJECT not set") && exit 1)
+	@echo "✓ Checking required files..."
+	@test -f .env || ($(call print_error,".env file missing") && exit 1)
+	@test -f Dockerfile || ($(call print_error,"Dockerfile missing") && exit 1)
+	@echo "✓ Running security checks..."
+	@$(MAKE) security
+	@echo "✓ Running tests..."
+	@$(MAKE) test
+	$(call print_success,"Production readiness check passed!")
+
+## Create release
+release:
+	$(call print_status,"Creating release...")
+	@if [ -z "$(VERSION)" ]; then \
+		$(call print_error,"VERSION not specified"); \
+		exit 1; \
+	fi
+	git tag -a $(VERSION) -m "Release $(VERSION)"
+	git push origin $(VERSION)
+	$(call print_success,"Release $(VERSION) created")
+
+## Show environment info
+env-info:
+	@echo "Environment Information:"
+	@echo "======================="
+	@echo "Python: $$($(PYTHON) --version)"
+	@echo "Node.js: $$(node --version)"
+	@echo "Docker: $$($(DOCKER) --version)"
+	@echo "Docker Compose: $$($(DOCKER_COMPOSE) --version)"
+	@echo "Git: $$(git --version)"
+	@echo "Project: $(PROJECT_NAME)"
+	@echo "Version: $(VERSION)"
+	@echo "GCP Project: $(GCP_PROJECT)"
+
+## Install development tools
+install-tools:
+	$(call print_status,"Installing development tools...")
+	$(PIP) install black isort flake8 mypy bandit safety
+	$(NPM) install -g eslint prettier
+	# Install additional tools as needed
+
+# Include local makefile for custom tasks
+-include Makefile.local

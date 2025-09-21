@@ -1,0 +1,474 @@
+openapi: 3.0.3
+info:
+  title: Legal Document Demystification API
+  description: |
+    A comprehensive API for analyzing and simplifying legal documents using AI.
+    
+    This API allows users to:
+    - Upload legal documents for analysis
+    - Get plain-English explanations of complex legal terms
+    - Identify potential risks and concerning clauses
+    - Ask questions about specific documents
+    - Compare multiple documents
+    
+    Built on Google Cloud Platform with Document AI, Vertex AI, and Gemini Pro.
+  version: 1.0.0
+  contact:
+    name: Legal Document Analyzer Support
+    email: support@legal-analyzer.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://legal-analyzer-api-{hash}.run.app
+    description: Production server
+  - url: http://localhost:8080
+    description: Local development server
+
+security:
+  - BearerAuth: []
+
+paths:
+  /health:
+    get:
+      summary: Health Check
+      description: Check if the API service is healthy and operational
+      operationId: healthCheck
+      tags:
+        - System
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  timestamp:
+                    type: string
+                    format: date-time
+                  service:
+                    type: string
+                    example: legal-analyzer-api
+        '500':
+          description: Service is unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /upload-document:
+    post:
+      summary: Upload Legal Document
+      description: Upload a legal document for analysis and processing
+      operationId: uploadDocument
+      tags:
+        - Documents
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Legal document file (PDF, DOC, DOCX, or TXT)
+              required:
+                - file
+      responses:
+        '200':
+          description: Document uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+        '400':
+          description: Invalid file or request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: File too large (max 16MB)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /analyze-document:
+    post:
+      summary: Get Document Analysis
+      description: Retrieve analysis results for a previously uploaded document
+      operationId: analyzeDocument
+      tags:
+        - Documents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                document_id:
+                  type: string
+                  description: Unique identifier for the document
+                  example: contract_pdf_20240101_120000
+              required:
+                - document_id
+      responses:
+        '200':
+          description: Analysis results retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentAnalysis'
+        '404':
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /ask-question:
+    post:
+      summary: Ask Question About Document
+      description: Ask specific questions about a legal document and get AI-powered answers
+      operationId: askQuestion
+      tags:
+        - Q&A
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                document_id:
+                  type: string
+                  description: Document identifier
+                  example: contract_pdf_20240101_120000
+                question:
+                  type: string
+                  description: Question about the document
+                  example: "What are the penalty fees in this contract?"
+              required:
+                - document_id
+                - question
+      responses:
+        '200':
+          description: Question answered successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuestionResponse'
+        '404':
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /compare-documents:
+    post:
+      summary: Compare Two Documents
+      description: Compare two legal documents and highlight key differences
+      operationId: compareDocuments
+      tags:
+        - Documents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                document_id_1:
+                  type: string
+                  description: First document identifier
+                document_id_2:
+                  type: string
+                  description: Second document identifier
+              required:
+                - document_id_1
+                - document_id_2
+      responses:
+        '200':
+          description: Document comparison completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComparisonResponse'
+        '404':
+          description: One or both documents not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /user-documents:
+    get:
+      summary: Get User's Documents
+      description: Retrieve a list of documents previously uploaded by the user
+      operationId: getUserDocuments
+      tags:
+        - Documents
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum number of documents to return (1-100)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        '200':
+          description: Documents retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentList'
+
+  /analytics:
+    get:
+      summary: Get System Analytics
+      description: Retrieve usage analytics and system statistics
+      operationId: getAnalytics
+      tags:
+        - Analytics
+      parameters:
+        - name: days
+          in: query
+          description: Number of days to include in analytics (1-365)
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 365
+            default: 30
+      responses:
+        '200':
+          description: Analytics data retrieved successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Analytics'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Error message
+        code:
+          type: string
+          description: Error code
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - error
+
+    UploadResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Document uploaded successfully"
+        document_id:
+          type: string
+          example: "contract_pdf_20240101_120000"
+        filename:
+          type: string
+          example: "lease_agreement.pdf"
+        status:
+          type: string
+          example: "processing_started"
+      required:
+        - message
+        - document_id
+        - filename
+        - status
+
+    DocumentAnalysis:
+      type: object
+      properties:
+        document_id:
+          type: string
+          example: "contract_pdf_20240101_120000"
+        status:
+          type: string
+          enum: [processing, completed, failed]
+          example: "completed"
+        summary:
+          type: string
+          description: Plain-English summary of the document
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entity'
+        risk_factors:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskFactor'
+        confidence_score:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: Analysis confidence score
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+        - document_id
+        - status
+
+    Entity:
+      type: object
+      properties:
+        type:
+          type: string
+          example: "party_names"
+        text:
+          type: string
+          example: "John Doe"
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    RiskFactor:
+      type: object
+      properties:
+        type:
+          type: string
+          example: "penalty"
+        description:
+          type: string
+          example: "Penalty clauses found"
+        severity:
+          type: string
+          enum: [low, medium, high]
+          example: "high"
+
+    QuestionResponse:
+      type: object
+      properties:
+        document_id:
+          type: string
+        question:
+          type: string
+        answer:
+          type: string
+          description: AI-generated answer to the question
+        timestamp:
+          type: string
+          format: date-time
+      required:
+        - document_id
+        - question
+        - answer
+
+    ComparisonResponse:
+      type: object
+      properties:
+        document_1:
+          type: string
+        document_2:
+          type: string
+        comparison:
+          type: string
+          description: AI-generated comparison highlighting key differences
+        timestamp:
+          type: string
+          format: date-time
+
+    DocumentList:
+      type: object
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/DocumentSummary'
+        count:
+          type: integer
+          description: Number of documents returned
+
+    DocumentSummary:
+      type: object
+      properties:
+        document_id:
+          type: string
+        filename:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        summary:
+          type: string
+          description: Brief document summary
+
+    Analytics:
+      type: object
+      properties:
+        period_days:
+          type: integer
+          description: Number of days included in analytics
+        total_documents_processed:
+          type: integer
+        completed_analyses:
+          type: integer
+        total_questions_asked:
+          type: integer
+        success_rate:
+          type: number
+          description: Percentage of successful analyses
+        timestamp:
+          type: string
+          format: date-time
+
+tags:
+  - name: System
+    description: System health and status endpoints
+  - name: Documents
+    description: Document upload, analysis, and management
+  - name: Q&A
+    description: Interactive question and answer functionality
+  - name: Analytics
+    description: Usage statistics and analytics
+
+externalDocs:
+  description: Find more information in our documentation
+  url: https://docs.legal-analyzer.com

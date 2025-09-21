@@ -1,0 +1,252 @@
+# Prometheus configuration for Legal Document Analyzer
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'legal-analyzer-monitor'
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093
+
+# Load rules once and periodically evaluate them
+rule_files:
+  - "alert_rules.yml"
+
+# Scrape configurations
+scrape_configs:
+  # Prometheus self-monitoring
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+    scrape_interval: 30s
+    metrics_path: '/metrics'
+
+  # API service monitoring
+  - job_name: 'legal-analyzer-api'
+    static_configs:
+      - targets: ['api:8080']
+    scrape_interval: 15s
+    metrics_path: '/metrics'
+    scrape_timeout: 10s
+
+  # Document processor monitoring
+  - job_name: 'document-processor'
+    static_configs:
+      - targets: ['document-processor:8080']
+    scrape_interval: 30s
+    metrics_path: '/metrics'
+
+  # Database monitoring
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres:5432']
+    scrape_interval: 30s
+
+  # Redis monitoring
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis:6379']
+    scrape_interval: 30s
+
+  # Node exporter for system metrics
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+    scrape_interval: 30s
+
+  # Google Cloud monitoring (if configured)
+  - job_name: 'gcp-monitoring'
+    gce_sd_configs:
+      - project: 'your-project-id'
+        zone: 'us-central1-a'
+        port: 9090
+    relabel_configs:
+      - source_labels: [__meta_gce_label_monitoring]
+        target_label: __metrics_path__
+        replacement: /metrics
+
+---
+# alert_rules.yml - Alerting rules
+groups:
+  - name: legal_analyzer_alerts
+    rules:
+      # API Health Alerts
+      - alert: APIDown
+        expr: up{job="legal-analyzer-api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Legal Analyzer API is down"
+          description: "The Legal Analyzer API has been down for more than 1 minute."
+
+      - alert: HighErrorRate
+        expr: rate(flask_http_request_exceptions_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High error rate detected"
+          description: "Error rate is {{ $value }} errors per second."
+
+      - alert: HighResponseTime
+        expr: flask_http_request_duration_seconds{quantile="0.95"} > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High response time"
+          description: "95th percentile response time is {{ $value }} seconds."
+
+      # Resource Usage Alerts
+      - alert: HighCPUUsage
+        expr: rate(process_cpu_seconds_total[5m]) * 100 > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage"
+          description: "CPU usage is above 80% for more than 10 minutes."
+
+      - alert: HighMemoryUsage
+        expr: process_resident_memory_bytes / 1024 / 1024 > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage"
+          description: "Memory usage is above 1GB."
+
+      # Document Processing Alerts
+      - alert: DocumentProcessingQueue
+        expr: document_processing_queue_size > 100
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Large document processing queue"
+          description: "Document processing queue has {{ $value }} items."
+
+      - alert: DocumentProcessingFailures
+        expr: rate(document_processing_failures_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High document processing failure rate"
+          description: "Document processing failure rate is {{ $value }} failures per second."
+
+      # Database Alerts
+      - alert: DatabaseDown
+        expr: up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Database is down"
+          description: "PostgreSQL database has been down for more than 1 minute."
+
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Redis is down"
+          description: "Redis cache has been down for more than 1 minute."
+
+      # Storage Alerts
+      - alert: HighStorageUsage
+        expr: (gcs_bucket_size_bytes / gcs_bucket_limit_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High storage usage"
+          description: "Storage usage is above 85% of limit."
+
+---
+# grafana/datasources.yml - Grafana data sources
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+
+  - name: Google Cloud Monitoring
+    type: stackdriver
+    access: proxy
+    jsonData:
+      authenticationType: gce
+      defaultProject: your-project-id
+    editable: true
+
+---
+# grafana/dashboards.yml - Grafana dashboard configuration
+apiVersion: 1
+
+providers:
+  - name: 'legal-analyzer-dashboards'
+    orgId: 1
+    folder: ''
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 10
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards
+
+---
+# Custom metrics configuration
+# This would be added to app.py for Flask application
+"""
+from prometheus_flask_exporter import PrometheusMetrics
+from prometheus_client import Counter, Histogram, Gauge
+
+# Initialize Prometheus metrics
+metrics = PrometheusMetrics(app)
+
+# Custom metrics
+document_uploads_total = Counter(
+    'document_uploads_total',
+    'Total number of document uploads',
+    ['document_type', 'status']
+)
+
+document_processing_duration = Histogram(
+    'document_processing_duration_seconds',
+    'Time spent processing documents',
+    ['document_type']
+)
+
+active_analyses = Gauge(
+    'active_analyses',
+    'Number of active document analyses'
+)
+
+questions_asked_total = Counter(
+    'questions_asked_total',
+    'Total number of questions asked',
+    ['document_type']
+)
+
+ai_model_requests = Counter(
+    'ai_model_requests_total',
+    'Total number of AI model requests',
+    ['model_type', 'status']
+)
+
+# Usage in application code:
+# document_uploads_total.labels(document_type='pdf', status='success').inc()
+# with document_processing_duration.labels(document_type='contract').time():
+#     # process document
+#     pass
+"""
